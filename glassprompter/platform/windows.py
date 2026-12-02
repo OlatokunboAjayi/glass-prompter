@@ -456,9 +456,13 @@ def type_text(text, should_stop=lambda: False, pace=0.015, shift_enter=True):
     u.GetCursorPos(ctypes.byref(start))
     for vk in STOP_KEYS:
         u.GetAsyncKeyState(vk)                            # forget presses from before we started
+    global last_stop
+    last_stop = ""
 
     def interrupted():
-        return should_stop() or typing_interrupted(target, start)
+        global last_stop
+        last_stop = "stopped from Glass Prompter" if should_stop() else typing_interrupted(target, start)
+        return bool(last_stop)
 
     try:
         for step in common.keystrokes(text):
@@ -486,21 +490,35 @@ def type_text(text, should_stop=lambda: False, pace=0.015, shift_enter=True):
 # letters into system shortcuts (Win+S opens Search), so that stops typing too.
 STOP_KEYS = (VK_ESCAPE, VK_RSHIFT, 0x5B, 0x5C)
 MOUSE_SLACK = 20                                          # pixels: a nudge of the mouse counts, a tremor doesn't
+MOUSE_STOPS = True                                        # tests that measure accuracy alone switch this off
+
+
+STOP_NAMES = {VK_ESCAPE: "Esc pressed", VK_RSHIFT: "Right Shift pressed", 0x5B: "a Windows key was held",
+              0x5C: "a Windows key was held"}
+last_stop = ""                                            # why the last typing stopped early ("" = it finished)
+
+
+def stop_reason():
+    return last_stop
 
 
 def typing_interrupted(target, start):
-    """True when the person signals stop: Esc or Right Shift (held, or tapped since the last check), a Windows key,
-    another window in front (they clicked away, so the rest must not land there), or the mouse moved or clicked."""
+    """Why the person wants typing to stop, or "" to keep going: Esc or Right Shift (held, or tapped since the last
+    check), a Windows key, another window in front (they clicked away, so the rest must not land there), or the
+    mouse moved or clicked."""
     u = ctypes.windll.user32
-    if any(u.GetAsyncKeyState(vk) & 0x8001 for vk in STOP_KEYS):
-        return True
+    for vk in STOP_KEYS:
+        if u.GetAsyncKeyState(vk) & 0x8001:
+            return STOP_NAMES[vk]
     if u.GetForegroundWindow() != target:
-        return True
-    if any(u.GetAsyncKeyState(b) & 0x8000 for b in (0x01, 0x02, 0x04)):    # a mouse button is down
-        return True
+        return "another window came to the front"
+    if MOUSE_STOPS and any(u.GetAsyncKeyState(b) & 0x8000 for b in (0x01, 0x02, 0x04)):
+        return "a mouse button was pressed"
     pos = wintypes.POINT()
     u.GetCursorPos(ctypes.byref(pos))
-    return abs(pos.x - start.x) > MOUSE_SLACK or abs(pos.y - start.y) > MOUSE_SLACK
+    if MOUSE_STOPS and (abs(pos.x - start.x) > MOUSE_SLACK or abs(pos.y - start.y) > MOUSE_SLACK):
+        return "the mouse moved"
+    return ""
 
 
 class _KBDLLHOOKSTRUCT(ctypes.Structure):

@@ -426,3 +426,7 @@ def type_text(text, should_stop=lambda: False, pace=0.004):
 def start_tap_watch(callback):
     """The Right Shift trigger is Windows-only for now (macOS needs an Input Monitoring permission)."""
     return None
+
+
+def stop_reason():
+    return ""

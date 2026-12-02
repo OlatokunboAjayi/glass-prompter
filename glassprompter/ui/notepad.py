@@ -109,7 +109,8 @@ class Notepad(BaseDialog):
         if n < 0:                                          # this system can't type for us: paste instead
             self.fill()
         elif n < total:
-            self.status.setText("Stopped after %d of %d characters" % (n, total))
+            why = native.stop_reason()
+            self.status.setText("Stopped after %d of %d characters%s" % (n, total, ": " + why if why else ""))
         else:
             self.status.setText("Typed %d characters" % total)
 
