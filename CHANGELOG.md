@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.3 - 2026-12-02
+**Two crash fixes.**
+
+- **Starts reliably.** If OneDrive or antivirus held the script library for a moment, Glass Prompter could crash on
+  launch with a "disk I/O error". It now waits and retries for about 10 seconds.
+- **Saving in the Library can't crash.** Saving a script that had been deleted meanwhile (for example from the
+  phone) crashed the app. Your text is now kept as a new script.
+- Internal: `tools/capture_check.py` checks live that no window can be seen on a screen share.
+
 ## 2.8.2 - 2026-11-18
 **Windows that fit your screen, and corners you can actually grab.** (2.8.1 was never published; its
 changes ship here.)
