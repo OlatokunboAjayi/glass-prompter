@@ -63,3 +63,22 @@ def test_notepad_hotkeys_are_registered():
     actions = dict((a, k) for k, a in app.HOTKEYS.values())
     assert actions["notepad"] == "N" and actions["fill"] == "F"
     assert {"N", "F"} <= set(native.HOTKEY_KEYS)
+
+
+def test_keystrokes_keep_every_character_and_make_new_lines_safe_for_chat_boxes():
+    from glassprompter.platform.common import keystrokes
+    assert keystrokes("Hi\nthere") == [("text", "Hi"), ("newline",), ("text", "there")]
+    assert keystrokes("a\r\n\r\nb") == [("text", "a"), ("newline",), ("newline",), ("text", "b")]
+    assert keystrokes("def f():\n\treturn 1") == [("text", "def f():"), ("newline",), ("text", "    return 1")]
+    assert keystrokes("emoji \U0001F600 ok") == [("text", "emoji \U0001F600 ok")]
+
+
+def test_only_a_lone_right_shift_tap_counts():
+    from glassprompter.platform.common import TapDetector
+    RS, A = 0xA1, 0x41
+    t = TapDetector(RS)
+    assert t.event(RS, True, 0.0) is False and t.event(RS, False, 0.1) is True          # tap
+    assert t.event(RS, True, 1.0) is False and t.event(A, True, 1.05) is False          # Shift+A for a capital
+    assert t.event(A, False, 1.1) is False and t.event(RS, False, 1.2) is False
+    assert t.event(RS, True, 2.0) is False and t.event(RS, True, 2.03) is False         # held: key repeat
+    assert t.event(RS, False, 3.0) is False                                              # held too long

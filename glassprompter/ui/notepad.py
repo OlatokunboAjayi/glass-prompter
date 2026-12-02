@@ -4,7 +4,9 @@ Like every Glass window it is hidden from screen sharing. Pasted text keeps its 
 indentation). Filling puts the note on the clipboard as rich text and plain text, presses Ctrl+V (Cmd+V on a Mac)
 in the app you were typing in, then puts your old clipboard back. A selection fills only that part.
 """
-from PySide6.QtCore import QMimeData, QTimer
+import threading
+
+from PySide6.QtCore import QMimeData, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout
 
@@ -30,6 +32,8 @@ def fill_payload(edit):
 
 
 class Notepad(BaseDialog):
+    typed = Signal(int, int)                               # (characters typed, characters in the note)
+
     def __init__(self, controller):
         super().__init__(None, "Notepad", resizable=True)
         self.c = controller
@@ -38,9 +42,10 @@ class Notepad(BaseDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 14, 20, 16)
         lay.setSpacing(10)
-        lay.addWidget(label("Paste or type here, or send from your phone. Click where it should go in Word or any "
-                            "app, then press %s. Select part of the note to fill only that." % FILL_KEY,
-                            "muted", True))
+        lay.addWidget(label("Paste or type here, or send from your phone. Click where it should go (a chat box, "
+                            "Word, anywhere), then tap Right Shift to type it out, or press %s to paste it with "
+                            "its formatting. Select part of the note to use only that. Esc stops typing."
+                            % FILL_KEY, "muted", True))
         self.edit = QTextEdit()
         self.edit.setAccessibleName("Notepad")
         self.edit.setAcceptRichText(True)                  # pasted formatting stays: Word styles, code layout
@@ -56,6 +61,43 @@ class Notepad(BaseDialog):
         row.addWidget(button("Fill in 3 s", self.fill_later))
         lay.addLayout(row)
         self._saved_clip = None
+        self.typing, self._stop = False, False
+        self.typed.connect(self._typed)
+
+    def type_out(self):
+        """Type the note (or its selection) into the app with the cursor, character by character. Esc stops it."""
+        if self.typing:
+            return True
+        _html, plain = fill_payload(self.edit)
+        if not plain.strip():
+            self.status.setText("The notepad is empty")
+            return False
+        self.typing, self._stop = True, False
+        self.status.setText("Typing %d characters%s  Esc stops" % (len(plain), chr(0x2026)))
+        # every key we type would pass through the Right Shift hook, and its small delay makes apps repeat letters:
+        # take it off while typing, put it back after (Esc is read directly, without the hook)
+        self._rehook = getattr(self.c, "tap_watch", None) is not None
+        if self._rehook:
+            self.c.tap_watch.stop()
+            self.c.tap_watch = None
+
+        def run():
+            n = native.type_text(plain, lambda: self._stop)
+            steps = native.keystrokes(plain)
+            self.typed.emit(-1 if n is None else n, sum(len(s[1]) if s[0] == "text" else 1 for s in steps))
+        threading.Thread(target=run, name="notepad-typing", daemon=True).start()
+        return True
+
+    def _typed(self, n, total):
+        self.typing = False
+        if getattr(self, "_rehook", False) and self.c.cfg.s.notepad_right_shift:
+            self.c.tap_watch = native.start_tap_watch(self.c.rightShiftTapped.emit)
+        if n < 0:                                          # this system can't type for us: paste instead
+            self.fill()
+        elif n < total:
+            self.status.setText("Stopped after %d of %d characters" % (n, total))
+        else:
+            self.status.setText("Typed %d characters" % total)
 
     def add_text(self, text):
         """From the phone: added on a new line, plain, so code keeps its spacing."""

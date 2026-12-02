@@ -52,6 +52,7 @@ class Settings:
     copilot_model: str = ""                            # "" = Whisper Base (or Vosk without faster-whisper),
                                                        # "whisper:<size>", or a Vosk model folder name
     copilot_vocabulary: str = ""                       # names and jargon that steer Whisper's spelling
+    notepad_right_shift: bool = True                   # a lone Right Shift tap types the notepad out
     copilot_language: str = ""                         # language the AI answers in; "" = the conversation's
     copilot_consent_seen: bool = False
     copilot_compact: bool = False                      # the copilot as a slim bar: status, Assist, latest answer

@@ -218,6 +218,8 @@ class Bridge(QObject):
 
 
 class Controller(QObject):
+    rightShiftTapped = Signal()        # from the keyboard watcher's thread; handled on the UI thread
+
     def __init__(self, app, args):
         super().__init__()
         self.app = app
@@ -231,6 +233,7 @@ class Controller(QObject):
         self.settings_win = None
         self.meetings_window = None
         self.notepad = None
+        self.tap_watch = None
         self.meetings = meeting.MeetingStore()
         self.drop_mtimes = {}
         self.network_note = ""
@@ -284,6 +287,8 @@ class Controller(QObject):
         self.bridge.loadRequested.connect(lambda sid, src: self.load_script(sid, src))
         self.bridge.scriptChanged.connect(self.remote_script_changed)
         self.bridge.notepadText.connect(lambda text: self.open_notepad(focus=False).add_text(text))
+        self.rightShiftTapped.connect(self.on_right_shift)
+        self.set_right_shift(self.cfg.s.notepad_right_shift)
         self.bridge.screenRequested.connect(self._grab_screen)
         self.bridge.cfg = self.cfg
         self.bridge.context = lambda: (self.prompter.script_title, self.prompter.script_text)
@@ -884,6 +889,22 @@ class Controller(QObject):
             self.notepad.edit.setFocus()
         return self.notepad
 
+    def set_right_shift(self, on):
+        """Right Shift tapped on its own types the notepad out where your cursor is (Windows)."""
+        self.cfg.s.notepad_right_shift = bool(on)
+        if on and self.tap_watch is None:
+            self.tap_watch = native.start_tap_watch(self.rightShiftTapped.emit)
+        elif not on and self.tap_watch is not None:
+            self.tap_watch.stop()
+            self.tap_watch = None
+
+    def on_right_shift(self):
+        if QApplication.activeWindow() is not None:    # typing in one of our own windows (the notepad itself)
+            return None
+        if self.notepad is None or not self.notepad.edit.toPlainText().strip():
+            return None
+        return self.notepad.type_out()
+
     def toggle_notepad(self):
         if self.notepad is not None and self.notepad.isVisible():
             return self.notepad.hide()
@@ -950,6 +971,11 @@ class Controller(QObject):
         m.addAction(QAction("Meeting copilot" + theme.ELLIPSIS, m, triggered=self.open_copilot))
         m.addAction(QAction("Meeting history" + theme.ELLIPSIS, m, triggered=self.open_meetings))
         m.addAction(QAction("Notepad" + theme.ELLIPSIS, m, triggered=self.open_notepad))
+        if self.tap_watch is not None or self.cfg.s.notepad_right_shift is False:
+            self.act_rshift = QAction("Right Shift types the notepad", m, checkable=True,
+                                      checked=self.cfg.s.notepad_right_shift)
+            self.act_rshift.toggled.connect(lambda on: (self.set_right_shift(on), self.cfg.save()))
+            m.addAction(self.act_rshift)
         m.addAction(QAction("Settings" + theme.ELLIPSIS, m, triggered=self.open_settings))
         m.addSeparator()
         self.act_voice = QAction("Voice Follow (scroll as I speak)", m, checkable=True,

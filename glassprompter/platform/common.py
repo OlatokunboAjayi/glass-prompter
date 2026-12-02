@@ -74,3 +74,47 @@ class HotkeyManagerBase:
 
     def failed(self):
         return [h for h, ok in self.ok.items() if not ok]
+
+
+# ------------------------------------------------------------------ notepad: type it out
+TAB_SPACES = "    "
+
+
+def keystrokes(text):
+    """The note as what to type: [("text", run) | ("newline",)]. New lines are Shift+Enter, because a plain Enter
+    sends a chat message halfway through; tabs are spaces, because Tab jumps to the next button in a browser."""
+    out, run = [], []
+    for ch in text.replace("\r\n", "\n").replace("\r", "\n").replace(" ", "\n").replace("\t", TAB_SPACES):
+        if ch == "\n":
+            if run:
+                out.append(("text", "".join(run)))
+                run = []
+            out.append(("newline",))
+        else:
+            run.append(ch)
+    if run:
+        out.append(("text", "".join(run)))
+    return out
+
+
+class TapDetector:
+    """A lone tap of one key: pressed and let go with no other key in between, within `max_hold` seconds.
+    Holding it for capital letters (Shift+A) never counts."""
+
+    def __init__(self, key, max_hold=0.5):
+        self.key, self.max_hold = key, max_hold
+        self.down_at = None
+
+    def event(self, key, down, t):
+        """Feed every key event; True when this one completes a lone tap."""
+        if key == self.key:
+            if down:
+                if self.down_at is None:                    # key repeat sends more downs: keep the first
+                    self.down_at = t
+                return False
+            tapped = self.down_at is not None and t - self.down_at <= self.max_hold
+            self.down_at = None
+            return tapped
+        if down:
+            self.down_at = None                             # another key while it was held: Shift+letter
+        return False

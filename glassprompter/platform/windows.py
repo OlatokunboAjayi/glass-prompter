@@ -382,3 +382,137 @@ def send_paste():
     for vk, flags in ((VK_CONTROL, 0), (0x56, 0), (0x56, 2), (VK_CONTROL, 2)):     # 0x56 = V, 2 = key up
         u.keybd_event(vk, 0, flags, 0)
     return True
+
+
+# ------------------------------------------------------------------ notepad: Right Shift types it out
+VK_RSHIFT, VK_SHIFT, VK_RETURN, VK_ESCAPE = 0xA1, 0x10, 0x0D, 0x1B
+KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x2, 0x4
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MOUSEINPUT(ctypes.Structure):          # only here so the union has the size Windows expects
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUT(ctypes.Structure):
+    class _U(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+
+def _send(*events, gap=0.004):
+    """events: (vk, scan, flags) keyboard inputs, one at a time with a small gap, like a hand on a keyboard. Sent in
+    one burst, apps that read Shift's state a moment later see it already released ("9" instead of "(")."""
+    import time
+    one = (_INPUT * 1)()
+    one[0].type = 1                                       # INPUT_KEYBOARD
+    for i, (vk, scan, flags) in enumerate(events):
+        one[0].ki = _KEYBDINPUT(vk, scan, flags, 0, 0)
+        ctypes.windll.user32.SendInput(1, one, ctypes.sizeof(_INPUT))
+        if i < len(events) - 1:
+            time.sleep(gap)
+    return len(events)
+
+
+def _char_keys(ch):
+    """The keys for one character: the real key on this keyboard layout when there is one (Shift+9 for "("), as a
+    person would type it, which every app handles; otherwise (emoji, symbols the layout lacks) the character
+    itself as Unicode input."""
+    scan = ctypes.windll.user32.VkKeyScanW(ord(ch)) if len(ch) == 1 and ord(ch) < 0x10000 else -1
+    if scan != -1 and (scan >> 8) & 0xFF in (0, 1):     # reachable with no modifier, or with Shift only
+        vk, shift = scan & 0xFF, (scan >> 8) & 1
+        keys = [(vk, 0, 0), (vk, 0, KEYEVENTF_KEYUP)]
+        return [(VK_SHIFT, 0, 0)] + keys + [(VK_SHIFT, 0, KEYEVENTF_KEYUP)] if shift else keys
+    units, events = ch.encode("utf-16-le"), []
+    for i in range(0, len(units), 2):                    # emoji are two UTF-16 units
+        code = int.from_bytes(units[i:i + 2], "little")
+        events += [(0, code, KEYEVENTF_UNICODE), (0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
+    return events
+
+
+def type_text(text, should_stop=lambda: False, pace=0.015, shift_enter=True):
+    """Type `text` into the app with the keyboard, character by character (emoji and accents included), as if typed
+    by hand. New lines are Shift+Enter. Esc, or `should_stop()`, stops it. Returns how many characters were typed."""
+    import time
+    u, typed = ctypes.windll.user32, 0
+    for step in common.keystrokes(text):
+        if step[0] == "newline":
+            enter = [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
+            _send(*([(VK_SHIFT, 0, 0)] + enter + [(VK_SHIFT, 0, KEYEVENTF_KEYUP)] if shift_enter else enter))
+            typed += 1
+            time.sleep(max(0.08, pace * 4))               # a new line makes apps redraw; letters typed
+                                                          # during that get dropped or repeated
+            continue
+        for ch in step[1]:
+            if should_stop() or u.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+                return typed
+            _send(*_char_keys(ch))
+            typed += 1
+            time.sleep(pace)
+    return typed
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+_HookProc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class TapWatch:
+    """Calls `callback()` (on its own thread) when Right Shift is tapped on its own, from any app. Uses a low-level
+    keyboard hook: it only looks at keys, passes every one through untouched, and records nothing."""
+
+    def __init__(self, callback, key=VK_RSHIFT):
+        import threading
+        self.callback, self.detector = callback, common.TapDetector(key)
+        self._tid = 0
+        self._proc = _HookProc(self._on_key)              # kept alive: Windows calls it for every key
+        self._thread = threading.Thread(target=self._run, name="right-shift-watch", daemon=True)
+        self._thread.start()
+
+    def _on_key(self, code, wparam, lparam):
+        import time
+        if code == 0:
+            k = ctypes.cast(lparam, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+            down = wparam in (0x0100, 0x0104)             # WM_KEYDOWN, WM_SYSKEYDOWN
+            if self.detector.event(k.vkCode, down, time.monotonic()):
+                try:
+                    self.callback()
+                except Exception as e:                    # noqa: BLE001 - never break the keyboard
+                    log.warning("Right Shift action failed: %s", e)
+        return ctypes.windll.user32.CallNextHookEx(None, code, wparam, lparam)
+
+    def _run(self):
+        u, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        self._tid = k32.GetCurrentThreadId()
+        u.SetWindowsHookExW.restype = ctypes.c_void_p
+        u.SetWindowsHookExW.argtypes = [ctypes.c_int, _HookProc, ctypes.c_void_p, wintypes.DWORD]
+        u.CallNextHookEx.restype = ctypes.c_ssize_t
+        u.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        k32.GetModuleHandleW.restype = ctypes.c_void_p
+        hook = u.SetWindowsHookExW(13, self._proc, k32.GetModuleHandleW(None), 0)    # WH_KEYBOARD_LL
+        if not hook:
+            log.warning("Right Shift watch unavailable (error %d)", k32.GetLastError())
+            return
+        msg = wintypes.MSG()
+        while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            pass
+        u.UnhookWindowsHookEx(ctypes.c_void_p(hook))
+
+    def stop(self):
+        """Remove the hook (waits up to a second, so it is really gone before anything is typed)."""
+        if self._tid:
+            ctypes.windll.user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)          # WM_QUIT
+        self._thread.join(1.0)
+
+
+def start_tap_watch(callback):
+    return TapWatch(callback)

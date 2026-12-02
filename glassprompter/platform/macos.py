@@ -415,3 +415,14 @@ def send_paste():
     except (OSError, subprocess.TimeoutExpired):
         return False
     return r.returncode == 0
+
+
+# ------------------------------------------------------------------ notepad: Right Shift types it out
+def type_text(text, should_stop=lambda: False, pace=0.004):
+    """Typing it out by keyboard is Windows-only for now; the caller falls back to pasting."""
+    return None
+
+
+def start_tap_watch(callback):
+    """The Right Shift trigger is Windows-only for now (macOS needs an Input Monitoring permission)."""
+    return None
