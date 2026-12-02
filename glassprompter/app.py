@@ -30,7 +30,7 @@ HOTKEYS = {1: ("SPACE", "play"), 2: ("UP", "faster"), 3: ("DOWN", "slower"), 4: 
            5: ("RIGHT", "ahead"), 6: ("R", "restart"), 7: ("H", "toggle"), 8: ("E", "library"),
            9: ("V", "voice"), 10: ("G", "ghost"), 11: ("PGUP", "prev_section"), 12: ("PGDN", "next_section"),
            13: ("LBRACKET", "ghost_less"), 14: ("RBRACKET", "ghost_more"), 15: ("ENTER", "assist"),
-           16: ("M", "meeting"), 17: ("BACKSLASH", "toggle")}
+           16: ("M", "meeting"), 17: ("BACKSLASH", "toggle"), 18: ("N", "notepad"), 19: ("F", "fill")}
 assert all(k in native.HOTKEY_KEYS for k, _ in HOTKEYS.values())
 DROP_EXT = (".txt", ".md", ".docx")
 WELCOME_SCRIPT = """Welcome to Glass Prompter.
@@ -159,6 +159,7 @@ class Bridge(QObject):
     controlRequested = Signal(str)
     loadRequested = Signal(int, str)
     scriptChanged = Signal(int)
+    notepadText = Signal(str)
 
     def control(self, action):
         self.controlRequested.emit(action)
@@ -168,6 +169,9 @@ class Bridge(QObject):
 
     def script_changed(self, sid):
         self.scriptChanged.emit(int(sid))
+
+    def notepad_text(self, text):
+        self.notepadText.emit(str(text))
 
     # --- phone screen view + AI chat (called on server threads) ---
     screenRequested = Signal(object)
@@ -226,6 +230,7 @@ class Controller(QObject):
         self.copilot = None
         self.settings_win = None
         self.meetings_window = None
+        self.notepad = None
         self.meetings = meeting.MeetingStore()
         self.drop_mtimes = {}
         self.network_note = ""
@@ -278,6 +283,7 @@ class Controller(QObject):
         self.bridge.controlRequested.connect(self.remote_control)
         self.bridge.loadRequested.connect(lambda sid, src: self.load_script(sid, src))
         self.bridge.scriptChanged.connect(self.remote_script_changed)
+        self.bridge.notepadText.connect(lambda text: self.open_notepad(focus=False).add_text(text))
         self.bridge.screenRequested.connect(self._grab_screen)
         self.bridge.cfg = self.cfg
         self.bridge.context = lambda: (self.prompter.script_title, self.prompter.script_text)
@@ -758,6 +764,10 @@ class Controller(QObject):
         if action == "assist":                              # Cluely-style: help me right now, from any app
             self.open_copilot(focus=False)
             return self.copilot.run_action("assist")
+        if action == "notepad":
+            return self.toggle_notepad()
+        if action == "fill":                                # into the app you are typing in, not ours
+            return self.open_notepad(focus=False, show=False).fill()
         if action == "meeting":
             self.open_copilot(focus=False)
             return self.copilot.toggle_meeting()
@@ -860,6 +870,25 @@ class Controller(QObject):
         from .ui.glass import GlassDialog
         GlassDialog.set_level(level)
 
+    def open_notepad(self, focus=True, show=True):
+        """The invisible notepad: paste, type or send from the phone, then fill it where your cursor is."""
+        if self.notepad is None:
+            from .ui.notepad import Notepad
+            self.notepad = Notepad(self)
+        if show and not self.notepad.isVisible():
+            self.notepad.show()
+        if show:
+            self.notepad.raise_()
+        if focus:
+            self.notepad.activateWindow()
+            self.notepad.edit.setFocus()
+        return self.notepad
+
+    def toggle_notepad(self):
+        if self.notepad is not None and self.notepad.isVisible():
+            return self.notepad.hide()
+        return self.open_notepad()
+
     def open_meetings(self):
         if self.meetings_window is None:
             from .ui.copilot_meetings import Meetings
@@ -920,6 +949,7 @@ class Controller(QObject):
         m.addAction(QAction("Phone remote" + theme.ELLIPSIS, m, triggered=self.open_phone))
         m.addAction(QAction("Meeting copilot" + theme.ELLIPSIS, m, triggered=self.open_copilot))
         m.addAction(QAction("Meeting history" + theme.ELLIPSIS, m, triggered=self.open_meetings))
+        m.addAction(QAction("Notepad" + theme.ELLIPSIS, m, triggered=self.open_notepad))
         m.addAction(QAction("Settings" + theme.ELLIPSIS, m, triggered=self.open_settings))
         m.addSeparator()
         self.act_voice = QAction("Voice Follow (scroll as I speak)", m, checkable=True,

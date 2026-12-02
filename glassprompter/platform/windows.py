@@ -20,7 +20,7 @@ WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x4000
 VK = {"SPACE": 0x20, "LEFT": 0x25, "UP": 0x26, "RIGHT": 0x27, "DOWN": 0x28,
       "E": 0x45, "H": 0x48, "R": 0x52, "V": 0x56, "G": 0x47, "PGUP": 0x21, "PGDN": 0x22,
-      "LBRACKET": 0xDB, "RBRACKET": 0xDD, "ENTER": 0x0D, "M": 0x4D, "BACKSLASH": 0xDC}
+      "LBRACKET": 0xDB, "RBRACKET": 0xDD, "ENTER": 0x0D, "M": 0x4D, "BACKSLASH": 0xDC, "N": 0x4E, "F": 0x46}
 VK_CONTROL, VK_MENU = 0x11, 0x12
 CREATE_NO_WINDOW = 0x08000000
 
@@ -365,3 +365,20 @@ def mic_error(msg):
 
 def open_mic_settings():
     os.startfile("ms-settings:privacy-microphone")
+
+
+# ------------------------------------------------------------------ notepad fill
+_HELD = (0x10, 0x11, 0x12, 0x5B, 0x5C)              # Shift, Ctrl, Alt, both Windows keys
+
+
+def send_paste():
+    """Press Ctrl+V in the app that has the keyboard. Waits for the hotkey's own Ctrl/Alt to be let go first, or
+    the app would get Ctrl+Alt+V (Paste Special in Word)."""
+    import time
+    u = ctypes.windll.user32
+    end = time.monotonic() + 2.0
+    while time.monotonic() < end and any(u.GetAsyncKeyState(k) & 0x8000 for k in _HELD):
+        time.sleep(0.02)
+    for vk, flags in ((VK_CONTROL, 0), (0x56, 0), (0x56, 2), (VK_CONTROL, 2)):     # 0x56 = V, 2 = key up
+        u.keybd_event(vk, 0, flags, 0)
+    return True

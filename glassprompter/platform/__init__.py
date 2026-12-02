@@ -9,7 +9,7 @@ Functions every backend provides:
     capture_support() -> (level, note), set_click_through(w, on), backdrop_supported(),
     apply_backdrop(w, kind) -> str, set_autostart(on), is_autostart(), network_note(),
     documents_dir(), data_base(), tts_command(path, wpm), mic_error(msg), open_mic_settings(),
-    make_hotkeys(app, callback, widget) -> HotkeyManager, set_app_id()
+    make_hotkeys(app, callback, widget) -> HotkeyManager, set_app_id(), send_paste() -> bool
 """
 import sys
 

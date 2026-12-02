@@ -236,6 +236,12 @@
   $("save").addEventListener("click", () => save(false));
   $("saveLoad").addEventListener("click", () => save(true));
   $("newBtn").addEventListener("click", () => setEditing(null));
+  $("toNotepad").addEventListener("click", async () => {
+    const text = $("body").value;
+    if (!text.trim()) return toast("Nothing to send", false);
+    try { await api("/notepad", { method: "POST", json: { text } }); toast("Sent to the notepad", true); }
+    catch (e) { quiet(e); }
+  });
   $("file").addEventListener("change", async (e) => {
     const f = e.target.files[0];
     e.target.value = "";

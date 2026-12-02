@@ -272,7 +272,7 @@ def apply_backdrop(w, kind="acrylic"):
 # ------------------------------------------------------------------ global hotkeys (Carbon)
 KEYCODES = {"SPACE": 49, "LEFT": 123, "RIGHT": 124, "DOWN": 125, "UP": 126, "R": 15, "H": 4, "E": 14,
             "V": 9, "G": 5, "PGUP": 116, "PGDN": 121, "LBRACKET": 33, "RBRACKET": 30,
-            "ENTER": 36, "M": 46, "BACKSLASH": 42}
+            "ENTER": 36, "M": 46, "BACKSLASH": 42, "N": 45, "F": 3}
 CONTROL_KEY, OPTION_KEY = 0x1000, 0x0800
 
 
@@ -402,3 +402,16 @@ def mic_error(msg):
 
 def open_mic_settings():
     subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"])
+
+
+# ------------------------------------------------------------------ notepad fill
+def send_paste():
+    """Press Cmd+V in the frontmost app through System Events (macOS asks once for Accessibility permission)."""
+    import time
+    time.sleep(0.35)                                 # let the hotkey's own keys come up first
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'],
+                           capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0

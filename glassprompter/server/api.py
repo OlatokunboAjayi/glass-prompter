@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 API = "/api/v1"
 MAX_BODY = 8 * 1024 * 1024
+NOTEPAD_MAX = 100_000                     # characters sent to the notepad at once
 SESSION_TTL = 12 * 3600
 MAX_SESSIONS = 32
 MAX_STREAMS = 8
@@ -417,6 +418,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             ("GET", r"/features", self.h_features),
             ("GET", r"/screen\.jpg", self.h_screen),
             ("POST", r"/ai/chat", self.h_ai_chat),
+            ("POST", r"/notepad", self.h_notepad),
         ]
         allowed = False
         for m, pattern, fn in table:
@@ -545,6 +547,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not s:
             raise ApiError(404, "not_found", "Script not found")
         self._json(200, s)
+
+    def h_notepad(self, qs):
+        """Text from the phone into the invisible notepad on the computer."""
+        self._require_auth()
+        text = str(self._json_body(NOTEPAD_MAX * 4).get("text", ""))
+        if not text.strip():
+            raise ApiError(400, "empty", "Nothing to send")
+        if len(text) > NOTEPAD_MAX:
+            raise ApiError(413, "too_large", "Notes are limited to %d characters" % NOTEPAD_MAX)
+        self.srv.bridge.notepad_text(text)
+        self._json(200, {"ok": True})
 
     def h_create(self, qs):
         self._require_auth()

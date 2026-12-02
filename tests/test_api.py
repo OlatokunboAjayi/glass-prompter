@@ -28,6 +28,9 @@ class FakeBridge:
     def script_changed(self, sid):
         self.calls.append(("changed", sid))
 
+    def notepad_text(self, text):
+        self.calls.append(("notepad", text))
+
 
 def free_port():
     s = socket.socket()
@@ -310,3 +313,16 @@ def test_wrong_pins_from_many_addresses_lock_everyone_out():
     assert lim.check("10.0.0.99") > 0
     clock[0] = 31.0
     assert lim.check("10.0.0.99") == 0
+
+
+def test_phone_sends_text_to_the_notepad(srv):
+    r, _ = req(srv, "POST", "/api/v1/notepad", {"text": "hello"})
+    assert r.status == 401                                   # paired phones only
+    tok = login(srv)
+    code = "def hi():\n    return 1\n"
+    r, _ = req(srv, "POST", "/api/v1/notepad", {"text": code}, token=tok)
+    assert r.status == 200 and srv.bridge.calls[-1] == ("notepad", code)   # spacing arrives untouched
+    r, d = req(srv, "POST", "/api/v1/notepad", {"text": "   "}, token=tok)
+    assert r.status == 400 and d["error"]["code"] == "empty"
+    r, d = req(srv, "POST", "/api/v1/notepad", {"text": "x" * (api.NOTEPAD_MAX + 1)}, token=tok)
+    assert r.status == 413

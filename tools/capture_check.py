@@ -105,7 +105,8 @@ ctl.open_settings()
 ctl.open_copilot()
 ctl.open_ai()
 ctl.open_meetings()
-audit("prompter, settings, copilot, assistant, meeting history open")
+ctl.open_notepad()
+audit("main windows and the notepad open")
 
 box = getattr(ctl.settings_win, "glass_box", None)
 if box is not None:

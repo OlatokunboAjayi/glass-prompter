@@ -109,3 +109,12 @@ def open_mic_settings():
         subprocess.Popen(["xdg-open", "settings://sound"])
     except Exception:
         pass
+
+
+# ------------------------------------------------------------------ notepad fill
+def send_paste():
+    """Press Ctrl+V with xdotool (X11) when it is installed."""
+    tool = shutil.which("xdotool")
+    if not tool:
+        return False
+    return subprocess.run([tool, "key", "--clearmodifiers", "ctrl+v"], capture_output=True).returncode == 0

@@ -1,0 +1,113 @@
+"""The invisible notepad: paste or type (or send from the phone), then fill it into whatever app has the cursor.
+
+Like every Glass window it is hidden from screen sharing. Pasted text keeps its formatting (Word styles, code
+indentation). Filling puts the note on the clipboard as rich text and plain text, presses Ctrl+V (Cmd+V on a Mac)
+in the app you were typing in, then puts your old clipboard back. A selection fills only that part.
+"""
+from PySide6.QtCore import QMimeData, QTimer
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout
+
+from .. import platform as native
+from .dialogs import BaseDialog, button, label
+
+FILL_KEY = native.hotkey_label(native.MOD, "F")
+
+
+MONO = "font-family:'Consolas','Courier New',monospace;"
+
+
+def fill_payload(edit):
+    """-> (html, plain) of the selection, or of the whole note when nothing is selected."""
+    cur = edit.textCursor()
+    if cur.hasSelection():
+        frag = cur.selection()
+        html, plain = frag.toHtml(), frag.toPlainText().replace(" ", "\n")
+    else:
+        html, plain = edit.toHtml(), edit.toPlainText()
+    # Qt names code's font just 'monospace'; Word doesn't know that name and falls back to its default font
+    return html.replace("font-family:'monospace';", MONO), plain
+
+
+class Notepad(BaseDialog):
+    def __init__(self, controller):
+        super().__init__(None, "Notepad", resizable=True)
+        self.c = controller
+        self.resize(520, 440)
+        self.setMinimumWidth(360)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 14, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(label("Paste or type here, or send from your phone. Click where it should go in Word or any "
+                            "app, then press %s. Select part of the note to fill only that." % FILL_KEY,
+                            "muted", True))
+        self.edit = QTextEdit()
+        self.edit.setAccessibleName("Notepad")
+        self.edit.setAcceptRichText(True)                  # pasted formatting stays: Word styles, code layout
+        self.edit.setTabStopDistance(4 * self.edit.fontMetrics().horizontalAdvance(" "))
+        self.edit.setPlaceholderText("Paste text or code here" + chr(0x2026))
+        self.edit.setStyleSheet("QTextEdit { font-size: 14px; padding: 10px; background: rgba(255,255,255,10); "
+                                "border: 1px solid rgba(255,255,255,30); border-radius: 10px; }")
+        lay.addWidget(self.edit, 1)
+        row = QHBoxLayout()
+        self.status = label("", "muted")
+        row.addWidget(self.status, 1)
+        row.addWidget(button("Clear", self.edit.clear))
+        row.addWidget(button("Fill in 3 s", self.fill_later))
+        lay.addLayout(row)
+        self._saved_clip = None
+
+    def add_text(self, text):
+        """From the phone: added on a new line, plain, so code keeps its spacing."""
+        if not text:
+            return
+        cur = self.edit.textCursor()
+        cur.movePosition(cur.MoveOperation.End)
+        if not self.edit.document().isEmpty():
+            cur.insertBlock()
+        mono = any(line.startswith(("    ", "\t")) for line in text.splitlines())
+        fmt = cur.charFormat()
+        if mono:                                           # indented lines read as code: keep a fixed-width font
+            fmt.setFontFamilies(["Cascadia Code", "Consolas", "Menlo", "monospace"])
+        cur.insertText(text, fmt)
+        self.status.setText("Added from your phone")
+
+    def fill_later(self):
+        """The button: there is no "app you were in" while this window has the focus, so give a moment to click."""
+        for i in (3, 2, 1):
+            QTimer.singleShot((3 - i) * 1000, lambda i=i: self.status.setText("Click where it goes" + chr(0x2026) +
+                                                                                 " %d" % i))
+        QTimer.singleShot(3000, self.fill)
+
+    def fill(self):
+        html, plain = fill_payload(self.edit)
+        if not plain.strip():
+            self.status.setText("The notepad is empty")
+            return False
+        clip = QGuiApplication.clipboard()
+        old = clip.mimeData()
+        self._saved_clip = _copy_mime(old) if old is not None else None
+        mime = QMimeData()
+        mime.setHtml(html)
+        mime.setText(plain)
+        clip.setMimeData(mime)
+        ok = native.send_paste()
+        self.status.setText("Filled %d characters" % len(plain) if ok else
+                            "Couldn't press paste here. The note is on the clipboard: press Ctrl+V.")
+        if ok:
+            QTimer.singleShot(1200, self._restore_clipboard)  # after the target app has read it
+        return ok
+
+    def _restore_clipboard(self):
+        if self._saved_clip is not None:
+            QGuiApplication.clipboard().setMimeData(self._saved_clip)
+            self._saved_clip = None
+
+
+def _copy_mime(src):
+    out = QMimeData()
+    for fmt in src.formats():
+        out.setData(fmt, src.data(fmt))
+    return out
+
+
