@@ -102,6 +102,14 @@ def test_every_stop_signal_interrupts_typing(monkeypatch):
         def GetCursorPos(self, ref):
             ref._obj.x, ref._obj.y = self.pos
             return 1
+
+        def GetWindowTextW(self, hwnd, buf, n):
+            buf.value = "Other app"
+            return 9
+
+        def GetClassNameW(self, hwnd, buf, n):
+            buf.value = "OtherClass"
+            return 10
     fake = Fake()
     monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": fake})())
     start = w.wintypes.POINT(100, 100)
@@ -111,7 +119,7 @@ def test_every_stop_signal_interrupts_typing(monkeypatch):
         assert w.typing_interrupted(1, start) == w.STOP_NAMES[vk], hex(vk)
     fake.held = set()
     fake.front = 2                                                       # clicked into another window
-    assert w.typing_interrupted(1, start)
+    assert w.typing_interrupted(1, start) == "another window came to the front (Other app)"
     fake.front = 1
     fake.pos = (100 + w.MOUSE_SLACK + 5, 100)                            # grabbed the mouse
     assert w.typing_interrupted(1, start)

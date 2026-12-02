@@ -109,16 +109,50 @@ def tap_right_shift():
     win32api.keybd_event(0xA1, 0x36, 0, 0)
     time.sleep(0.05)
     win32api.keybd_event(0xA1, 0x36, win32con.KEYEVENTF_KEYUP, 0)
+    events, stop_rec = [], threading.Event()
+    threading.Thread(target=record, args=(events, stop_rec), daemon=True).start()
     pump(0.4)
-    end, moved = time.time() + 180, False
-    home = win32api.GetCursorPos()
+    end = time.time() + 180
     while pad.typing and time.time() < end:
         pump(0.2)
-        moved = moved or win32api.GetCursorPos() != home
-    if moved:
-        print("    (the mouse moved during this run; with the app's normal settings it would have stopped)", flush=True)
+    stop_rec.set()
     pump(0.8)
+    if events:
+        print("    what happened during this run (seconds after the start):", flush=True)
+        for line in events[:12]:
+            print("      " + line, flush=True)
+        if len(events) > 12:
+            print("      ... %d more" % (len(events) - 12), flush=True)
     return pad.status.text()
+
+
+def program_of(hwnd):
+    """The program that owns a window, by file name (read-only)."""
+    import win32process
+    try:
+        _tid, pid = win32process.GetWindowThreadProcessId(hwnd)
+        h = win32api.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        try:
+            return os.path.basename(win32process.GetModuleFileNameEx(h, 0)) + " (pid %d)" % pid
+        finally:
+            win32api.CloseHandle(h)
+    except Exception:                                     # noqa: BLE001
+        return "unknown program"
+
+
+def record(events, stop):
+    """Every 50 ms: note a new window in front (title and program) and any mouse movement, for the report."""
+    t0, front, pos = time.time(), win32gui.GetForegroundWindow(), win32api.GetCursorPos()
+    while not stop.is_set():
+        time.sleep(0.05)
+        f, p = win32gui.GetForegroundWindow(), win32api.GetCursorPos()
+        if f != front:
+            events.append("%5.2f  window in front: %r from %s" % (time.time() - t0, win32gui.GetWindowText(f)[:50],
+                                                                  program_of(f)))
+            front = f
+        if p != pos:
+            events.append("%5.2f  mouse moved %+d,%+d to %s" % (time.time() - t0, p[0] - pos[0], p[1] - pos[1], p))
+            pos = p
 
 
 def wait_window(title, secs=30):
@@ -216,7 +250,8 @@ def browser_run(n):
     pump(1.0)
     got = seen.get("v", "").replace("\r\n", "\n")
     sent = seen.get("sent", -1)
-    proc.kill()
+    # close Edge and everything it opened (only this test's own profile), so no leftover window steals focus later
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
     ours.discard(h)
     pump(1.5)
     shutil.rmtree(profile, ignore_errors=True)

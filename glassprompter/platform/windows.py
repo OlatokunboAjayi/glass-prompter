@@ -510,8 +510,13 @@ def typing_interrupted(target, start):
     for vk in STOP_KEYS:
         if u.GetAsyncKeyState(vk) & 0x8001:
             return STOP_NAMES[vk]
-    if u.GetForegroundWindow() != target:
-        return "another window came to the front"
+    front = u.GetForegroundWindow()
+    if front != target:
+        title, cls = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(64)
+        u.GetWindowTextW(ctypes.c_void_p(front), title, 80)
+        u.GetClassNameW(ctypes.c_void_p(front), cls, 64)
+        name = title.value or cls.value or "a window with no name"
+        return "another window came to the front (%s)" % name
     if MOUSE_STOPS and any(u.GetAsyncKeyState(b) & 0x8000 for b in (0x01, 0x02, 0x04)):
         return "a mouse button was pressed"
     pos = wintypes.POINT()
