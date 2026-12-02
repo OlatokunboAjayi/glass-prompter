@@ -163,7 +163,9 @@ class LibraryDialog(BaseDialog):
             return not quiet           # an empty new script is simply discarded when switching
         try:
             if self.current:
-                self.current = self.store.update(self.current["id"], self.title.text(), text)
+                # deleted meanwhile (e.g. from the phone): keep the words as a new script instead of crashing
+                self.current = (self.store.update(self.current["id"], self.title.text(), text)
+                                or self.store.create(self.title.text(), text))
             else:
                 self.current = self.store.create(self.title.text(), text)
         except scripts.ValidationError as ex:

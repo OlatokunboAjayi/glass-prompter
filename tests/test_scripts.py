@@ -121,3 +121,33 @@ def test_markdown_import_stays_fast_on_pathological_brackets():
     # 4x the input must cost about 4x, not 16x: a regex that backtracks grows quadratically on any machine
     assert big < 8 * small + 0.05, (small, big)
     assert scripts._strip_markdown("see [the docs](http://x.y) ok") == "see the docs ok"
+
+
+def test_library_opens_after_a_brief_disk_error(tmp_path, monkeypatch):
+    real, calls = scripts.sqlite3.connect, []
+
+    def flaky(*a, **kw):
+        calls.append(1)
+        if len(calls) < 3:                          # OneDrive or antivirus holding the file for a moment
+            raise scripts.sqlite3.OperationalError("disk I/O error")
+        return real(*a, **kw)
+    monkeypatch.setattr(scripts.sqlite3, "connect", flaky)
+    monkeypatch.setattr(scripts.time, "sleep", lambda s: None)
+    store = scripts.ScriptStore(str(tmp_path / "s.db"))
+    assert len(calls) == 3 and store.create("t", "hello there").get("id")
+
+
+def test_saving_a_script_deleted_meanwhile_keeps_the_text(tmp_path):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from glassprompter.ui.dialogs import LibraryDialog
+    store = scripts.ScriptStore(str(tmp_path / "s.db"))
+    s = store.create("Pitch", "first draft")
+    d = LibraryDialog(None, store, s["id"], lambda sid: None)
+    d.current = store.get(s["id"])
+    store.delete(s["id"])                           # e.g. deleted from the phone while open here
+    d.body.setPlainText("second draft, still wanted")
+    assert d.save() is True
+    assert d.current["body"] == "second draft, still wanted" and store.get(d.current["id"])

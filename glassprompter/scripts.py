@@ -96,14 +96,27 @@ def title_from_filename(name):
 
 
 # ------------------------------------------------------------------ library
+def _connect(path, tries=6):
+    """Open the library. OneDrive or antivirus holding the file for a moment shows up as 'disk I/O error' at
+    startup: wait and retry (about 10 s in all) instead of crashing."""
+    for i in range(tries):
+        try:
+            db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+            db.execute("PRAGMA journal_mode=WAL")
+            return db
+        except sqlite3.OperationalError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.5 * (i + 1))
+
+
 class ScriptStore:
     def __init__(self, path):
         self.path = path
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._db = _connect(path)
         self._db.row_factory = sqlite3.Row
         with self._lock:
-            self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
             self._migrate()
 
