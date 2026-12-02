@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.9.0 - 2026-12-02
+**The invisible notepad: paste it, then have it typed or pasted wherever your cursor is.**
+
+- **Notepad** (Ctrl+Alt+N, or the tray menu). Like every Glass window it never shows on a screen share. Paste text
+  or code into it and the formatting stays (Word styles, code indentation), or send text from your phone: the
+  phone remote's Write tab has "Send to the computer's notepad".
+- **Tap Right Shift to type it out** (Windows). Click where the text should go (a chat box like Claude or ChatGPT,
+  Word, Notepad, anywhere) and tap Right Shift on its own. The note, or just the part you selected, is typed
+  character by character with real keystrokes, so it works even where pasting is blocked. New lines are typed as
+  Shift+Enter, so chat boxes don't send halfway through; tabs become 4 spaces. Holding Right Shift for capital
+  letters never triggers it. Turn it off in the tray menu.
+- **Ctrl+Alt+F pastes it instead**, with its formatting (bold, fonts) where the app allows, and puts your old
+  clipboard back afterwards.
+- **Stops the instant you want it to.** Typing stops on Esc, Right Shift again, any mouse move or click, another
+  window coming to the front (nothing lands in the wrong place), a Windows key, the notepad's Stop button, the tray's
+  "Stop typing", or Ctrl+Alt+F. The notepad says why it stopped, e.g. "the mouse moved". Shift is always released.
+- Caps Lock and your keyboard layout are taken into account; Word's soft line breaks type as new lines.
+- Word's own AutoCorrect still edits typed text as it would your typing (for example "i" to "I"); use Ctrl+Alt+F in
+  Word for an exact copy. On a Mac, Right Shift typing isn't available yet; Ctrl+Alt+F pasting works.
+- Includes the 2.8.3 fixes below.
+
 ## 2.8.3 - 2026-12-02
 **Two crash fixes.**
 
