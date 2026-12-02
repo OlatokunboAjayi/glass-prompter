@@ -20,7 +20,12 @@ def pad(monkeypatch):
     monkeypatch.setattr(native, "send_paste", lambda: pressed.append(1) or True)
     p = notepad.Notepad(None)
     p.pressed = pressed
-    return p
+    yield p
+    # leave nothing behind: a window or clipboard data still alive when Qt shuts down crashes the test process
+    p.close()
+    p.deleteLater()
+    QGuiApplication.clipboard().clear()
+    QApplication.processEvents()
 
 
 def test_fill_pastes_the_whole_note_with_formatting_then_restores_the_clipboard(pad):
