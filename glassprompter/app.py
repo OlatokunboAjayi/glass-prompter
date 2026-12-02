@@ -772,7 +772,8 @@ class Controller(QObject):
         if action == "notepad":
             return self.toggle_notepad()
         if action == "fill":                                # into the app you are typing in, not ours
-            return self.open_notepad(focus=False, show=False).fill()
+            pad = self.open_notepad(focus=False, show=False)
+            return pad.stop() if pad.typing else pad.fill()   # pressed while typing: the emergency stop
         if action == "meeting":
             self.open_copilot(focus=False)
             return self.copilot.toggle_meeting()
@@ -976,6 +977,7 @@ class Controller(QObject):
                                       checked=self.cfg.s.notepad_right_shift)
             self.act_rshift.toggled.connect(lambda on: (self.set_right_shift(on), self.cfg.save()))
             m.addAction(self.act_rshift)
+        m.addAction(QAction("Stop typing", m, triggered=lambda: self.notepad is not None and self.notepad.stop()))
         m.addAction(QAction("Settings" + theme.ELLIPSIS, m, triggered=self.open_settings))
         m.addSeparator()
         self.act_voice = QAction("Voice Follow (scroll as I speak)", m, checkable=True,

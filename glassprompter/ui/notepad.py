@@ -14,6 +14,8 @@ from .. import platform as native
 from .dialogs import BaseDialog, button, label
 
 FILL_KEY = native.hotkey_label(native.MOD, "F")
+STOP_SHORT = "Esc, Right Shift or a mouse nudge stops it"
+STOP_HINT = "Typing stops the moment you press Esc or Right Shift, move the mouse, click anywhere or press %s."
 
 
 MONO = "font-family:'Consolas','Courier New',monospace;"
@@ -44,7 +46,7 @@ class Notepad(BaseDialog):
         lay.setSpacing(10)
         lay.addWidget(label("Paste or type here, or send from your phone. Click where it should go (a chat box, "
                             "Word, anywhere), then tap Right Shift to type it out, or press %s to paste it with "
-                            "its formatting. Select part of the note to use only that. Esc stops typing."
+                            "its formatting. Select part of the note to use only that. " + STOP_HINT
                             % FILL_KEY, "muted", True))
         self.edit = QTextEdit()
         self.edit.setAccessibleName("Notepad")
@@ -59,13 +61,23 @@ class Notepad(BaseDialog):
         row.addWidget(self.status, 1)
         row.addWidget(button("Clear", self.edit.clear))
         row.addWidget(button("Fill in 3 s", self.fill_later))
+        self.stop_btn = button("Stop typing", self.stop, danger=True)
+        self.stop_btn.hide()                               # only while typing
+        row.addWidget(self.stop_btn)
         lay.addLayout(row)
         self._saved_clip = None
         self.typing, self._stop = False, False
         self.typed.connect(self._typed)
 
+    def stop(self):
+        """The emergency stop: Stop button, tray menu, or the fill shortcut pressed while typing."""
+        if self.typing:
+            self._stop = True
+            self.status.setText("Stopping" + chr(0x2026))
+        return self.typing
+
     def type_out(self):
-        """Type the note (or its selection) into the app with the cursor, character by character. Esc stops it."""
+        """Type the note (or its selection) into the app with the cursor, character by character."""
         if self.typing:
             return True
         _html, plain = fill_payload(self.edit)
@@ -73,7 +85,8 @@ class Notepad(BaseDialog):
             self.status.setText("The notepad is empty")
             return False
         self.typing, self._stop = True, False
-        self.status.setText("Typing %d characters%s  Esc stops" % (len(plain), chr(0x2026)))
+        self.stop_btn.show()
+        self.status.setText("Typing %d characters%s %s" % (len(plain), chr(0x2026), STOP_SHORT))
         # every key we type would pass through the Right Shift hook, and its small delay makes apps repeat letters:
         # take it off while typing, put it back after (Esc is read directly, without the hook)
         self._rehook = getattr(self.c, "tap_watch", None) is not None
@@ -90,6 +103,7 @@ class Notepad(BaseDialog):
 
     def _typed(self, n, total):
         self.typing = False
+        self.stop_btn.hide()
         if getattr(self, "_rehook", False) and self.c.cfg.s.notepad_right_shift:
             self.c.tap_watch = native.start_tap_watch(self.c.rightShiftTapped.emit)
         if n < 0:                                          # this system can't type for us: paste instead

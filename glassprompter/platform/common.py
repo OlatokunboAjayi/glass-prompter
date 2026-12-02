@@ -78,13 +78,15 @@ class HotkeyManagerBase:
 
 # ------------------------------------------------------------------ notepad: type it out
 TAB_SPACES = "    "
+# paragraph and soft line breaks: Word's \x0b, Qt's \u2028 / \u2029, form feed, NEL; all become new lines
+_BREAKS = {0x0B: "\n", 0x0C: "\n", 0x85: "\n", 0x2028: "\n", 0x2029: "\n"}
 
 
 def keystrokes(text):
     """The note as what to type: [("text", run) | ("newline",)]. New lines are Shift+Enter, because a plain Enter
     sends a chat message halfway through; tabs are spaces, because Tab jumps to the next button in a browser."""
     out, run = [], []
-    for ch in text.replace("\r\n", "\n").replace("\r", "\n").replace(" ", "\n").replace("\t", TAB_SPACES):
+    for ch in text.replace("\r\n", "\n").replace("\r", "\n").translate(_BREAKS).replace("\t", TAB_SPACES):
         if ch == "\n":
             if run:
                 out.append(("text", "".join(run)))

@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 
@@ -82,3 +83,58 @@ def test_only_a_lone_right_shift_tap_counts():
     assert t.event(A, False, 1.1) is False and t.event(RS, False, 1.2) is False
     assert t.event(RS, True, 2.0) is False and t.event(RS, True, 2.03) is False         # held: key repeat
     assert t.event(RS, False, 3.0) is False                                              # held too long
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows typing")
+def test_every_stop_signal_interrupts_typing(monkeypatch):
+    import ctypes
+    from glassprompter.platform import windows as w
+
+    class Fake:
+        held, front, pos, buttons = set(), 1, (100, 100), set()
+
+        def GetAsyncKeyState(self, vk):
+            return 0x8000 if vk in self.held or vk in self.buttons else 0
+
+        def GetForegroundWindow(self):
+            return self.front
+
+        def GetCursorPos(self, ref):
+            ref._obj.x, ref._obj.y = self.pos
+            return 1
+    fake = Fake()
+    monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": fake})())
+    start = w.wintypes.POINT(100, 100)
+    assert w.typing_interrupted(1, start) is False                       # nothing touched: keep typing
+    for vk in (w.VK_ESCAPE, w.VK_RSHIFT, 0x5B, 0x5C):                    # Esc, Right Shift, both Windows keys
+        fake.held = {vk}
+        assert w.typing_interrupted(1, start), hex(vk)
+    fake.held = set()
+    fake.front = 2                                                       # clicked into another window
+    assert w.typing_interrupted(1, start)
+    fake.front = 1
+    fake.pos = (100 + w.MOUSE_SLACK + 5, 100)                            # grabbed the mouse
+    assert w.typing_interrupted(1, start)
+    fake.pos = (103, 98)                                                 # a tremor is not a stop
+    assert not w.typing_interrupted(1, start)
+    fake.buttons = {0x01}                                                # clicked
+    assert w.typing_interrupted(1, start)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows typing")
+def test_stopped_typing_sends_nothing_but_releases_shift(monkeypatch):
+    from glassprompter.platform import windows as w
+    sent = []
+    monkeypatch.setattr(w, "_send", lambda *ev, **kw: sent.append(ev))
+    assert w.type_text("hello\nworld", should_stop=lambda: True) == 0
+    assert sent == [((w.VK_SHIFT, 0, w.KEYEVENTF_KEYUP),)]               # only the safety Shift release
+
+
+def test_stop_button_and_shortcut_stop_typing(pad):
+    pad.edit.setPlainText("x" * 50)
+    pad.typing = True
+    pad.stop_btn.show()
+    assert pad.stop() is True and pad._stop is True
+    pad._typed(10, 50)
+    assert not pad.typing and pad.status.text() == "Stopped after 10 of 50 characters"
+    assert pad.stop() is False                                           # nothing to stop any more

@@ -410,23 +410,29 @@ def _send(*events, gap=0.004):
     """events: (vk, scan, flags) keyboard inputs, one at a time with a small gap, like a hand on a keyboard. Sent in
     one burst, apps that read Shift's state a moment later see it already released ("9" instead of "(")."""
     import time
+    u = ctypes.windll.user32
     one = (_INPUT * 1)()
     one[0].type = 1                                       # INPUT_KEYBOARD
     for i, (vk, scan, flags) in enumerate(events):
         one[0].ki = _KEYBDINPUT(vk, scan, flags, 0, 0)
-        ctypes.windll.user32.SendInput(1, one, ctypes.sizeof(_INPUT))
+        u.SendInput(1, one, ctypes.sizeof(_INPUT))
         if i < len(events) - 1:
             time.sleep(gap)
     return len(events)
 
 
-def _char_keys(ch):
-    """The keys for one character: the real key on this keyboard layout when there is one (Shift+9 for "("), as a
-    person would type it, which every app handles; otherwise (emoji, symbols the layout lacks) the character
-    itself as Unicode input."""
-    scan = ctypes.windll.user32.VkKeyScanW(ord(ch)) if len(ch) == 1 and ord(ch) < 0x10000 else -1
+def _char_keys(ch, layout=None, caps=False):
+    """The keys for one character: the real key on the target window's keyboard layout when there is one (Shift+9
+    for "("), as a person would type it, which every app handles; otherwise (emoji, symbols the layout lacks) the
+    character itself as Unicode input. With Caps Lock on, letters take the opposite Shift."""
+    u = ctypes.windll.user32
+    u.VkKeyScanExW.argtypes = [wintypes.WCHAR, ctypes.c_void_p]
+    u.VkKeyScanExW.restype = ctypes.c_short
+    scan = u.VkKeyScanExW(ch, layout) if len(ch) == 1 and ord(ch) < 0x10000 else -1
     if scan != -1 and (scan >> 8) & 0xFF in (0, 1):     # reachable with no modifier, or with Shift only
         vk, shift = scan & 0xFF, (scan >> 8) & 1
+        if caps and 0x41 <= vk <= 0x5A:                  # the A-Z keys: Caps Lock flips what Shift does
+            shift ^= 1
         keys = [(vk, 0, 0), (vk, 0, KEYEVENTF_KEYUP)]
         return [(VK_SHIFT, 0, 0)] + keys + [(VK_SHIFT, 0, KEYEVENTF_KEYUP)] if shift else keys
     units, events = ch.encode("utf-16-le"), []
@@ -438,24 +444,63 @@ def _char_keys(ch):
 
 def type_text(text, should_stop=lambda: False, pace=0.015, shift_enter=True):
     """Type `text` into the app with the keyboard, character by character (emoji and accents included), as if typed
-    by hand. New lines are Shift+Enter. Esc, or `should_stop()`, stops it. Returns how many characters were typed."""
+    by hand. New lines are Shift+Enter. Returns how many characters were typed. Any sign the person wants it to stop
+    stops it at once (see `typing_interrupted`)."""
     import time
     u, typed = ctypes.windll.user32, 0
-    for step in common.keystrokes(text):
-        if step[0] == "newline":
-            enter = [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
-            _send(*([(VK_SHIFT, 0, 0)] + enter + [(VK_SHIFT, 0, KEYEVENTF_KEYUP)] if shift_enter else enter))
-            typed += 1
-            time.sleep(max(0.08, pace * 4))               # a new line makes apps redraw; letters typed
-                                                          # during that get dropped or repeated
-            continue
-        for ch in step[1]:
-            if should_stop() or u.GetAsyncKeyState(VK_ESCAPE) & 0x8000:
+    u.GetForegroundWindow.restype = ctypes.c_void_p
+    u.GetKeyboardLayout.restype = ctypes.c_void_p
+    target = u.GetForegroundWindow()
+    layout = u.GetKeyboardLayout(u.GetWindowThreadProcessId(ctypes.c_void_p(target), None))
+    start = wintypes.POINT()
+    u.GetCursorPos(ctypes.byref(start))
+    for vk in STOP_KEYS:
+        u.GetAsyncKeyState(vk)                            # forget presses from before we started
+
+    def interrupted():
+        return should_stop() or typing_interrupted(target, start)
+
+    try:
+        for step in common.keystrokes(text):
+            if interrupted():
                 return typed
-            _send(*_char_keys(ch))
-            typed += 1
-            time.sleep(pace)
-    return typed
+            if step[0] == "newline":
+                enter = [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
+                _send(*([(VK_SHIFT, 0, 0)] + enter + [(VK_SHIFT, 0, KEYEVENTF_KEYUP)] if shift_enter else enter))
+                typed += 1
+                time.sleep(max(0.08, pace * 4))           # a new line makes apps redraw; letters typed
+                                                          # during that get dropped or repeated
+                continue
+            for ch in step[1]:
+                if interrupted():
+                    return typed
+                _send(*_char_keys(ch, layout, u.GetKeyState(0x14) & 1))  # 0x14 = Caps Lock
+                typed += 1
+                time.sleep(pace)
+        return typed
+    finally:
+        _send((VK_SHIFT, 0, KEYEVENTF_KEYUP))             # however it ends, never leave Shift held down
+
+
+# Esc, Right Shift (the key that started it), and the Windows keys: a Windows key held while we type would turn
+# letters into system shortcuts (Win+S opens Search), so that stops typing too.
+STOP_KEYS = (VK_ESCAPE, VK_RSHIFT, 0x5B, 0x5C)
+MOUSE_SLACK = 20                                          # pixels: a nudge of the mouse counts, a tremor doesn't
+
+
+def typing_interrupted(target, start):
+    """True when the person signals stop: Esc or Right Shift (held, or tapped since the last check), a Windows key,
+    another window in front (they clicked away, so the rest must not land there), or the mouse moved or clicked."""
+    u = ctypes.windll.user32
+    if any(u.GetAsyncKeyState(vk) & 0x8001 for vk in STOP_KEYS):
+        return True
+    if u.GetForegroundWindow() != target:
+        return True
+    if any(u.GetAsyncKeyState(b) & 0x8000 for b in (0x01, 0x02, 0x04)):    # a mouse button is down
+        return True
+    pos = wintypes.POINT()
+    u.GetCursorPos(ctypes.byref(pos))
+    return abs(pos.x - start.x) > MOUSE_SLACK or abs(pos.y - start.y) > MOUSE_SLACK
 
 
 class _KBDLLHOOKSTRUCT(ctypes.Structure):
